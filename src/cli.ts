@@ -15,7 +15,7 @@ import { watchEnv } from "./watcher.js";
 import type { CliOptions } from "./types.js";
 
 // Bug fix (v0.2.2): keep in sync with package.json (envpeek --version).
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 
 function printHelp(): void {
   const help = `

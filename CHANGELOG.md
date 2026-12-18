@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-18
+
+### Changed
+- Docs: add "What's New in 1.0" section to README and fix `package-lock.json` version to match package release
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

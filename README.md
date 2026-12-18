@@ -22,6 +22,29 @@
 
 Secret values stay masked unless you pass `--show`.
 
+## What's New in 1.0
+
+Version 1.0 adds five big capabilities — still with **zero runtime dependencies**:
+
+| Feature | Command | What it does |
+|---------|---------|--------------|
+| 🔍 **Project scan** | `envpeek scan [dir]` | Recursively finds every `.env*` file, aggregates keys, and flags the same key set to different values across files. |
+| 📐 **JSON Schema** | `envpeek schema [file]` | Generates a JSON Schema (draft-07) with type inference — ports, booleans, numbers, URIs, e-mails. Secrets are never included. |
+| 🌿 **Git integration** | `envpeek git diff \| history \| pre-commit` | Compare local `.env` with the committed version, browse its git history, and block secrets from being committed. |
+| 🖥️ **Interactive TUI** | `envpeek tui [file]` | Browse env vars with arrow keys, filter with `/`, reveal a value with `Enter`, and toggle secrets with `s`. |
+| 👀 **Watch mode** | `envpeek watch [file]` | Re-renders live (table or `check` validation) whenever the env file changes, with debounce. |
+
+```bash
+envpeek scan ./my-project            # 4 files • 19 variables • conflicts flagged
+envpeek schema .env -o env.schema.json --strict
+envpeek git diff .env                # local vs HEAD
+envpeek git pre-commit               # safety hook
+envpeek tui .env                     # interactive
+envpeek watch .env --command check   # live validation (--command peek|check)
+```
+
+New flags: `--recursive` / `--no-recursive`, `--depth <n>`, `--limit <n>`, `--interval <ms>`, `--command peek|check`.
+
 ## Screenshot
 
 <p align="center">
