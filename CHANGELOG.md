@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.0] - 2026-12-18
+
+### Added
+- `envpeek scan [dir]` — recursively discover `.env*` files, aggregate keys, and detect cross-file conflicts (`--recursive`, `--depth`, `--json`)
+- `envpeek schema [file]` — generate a JSON Schema (draft-07) with type inference (port, boolean, integer, number, URI, e-mail); sensitive values never emitted (`--strict`, `-o`)
+- `envpeek git diff [file]` — compare local env file against committed `HEAD`
+- `envpeek git history [file]` — show git log history for an env file (`--limit`)
+- `envpeek git pre-commit` — pre-commit checks: no `.env*` files staged, no secrets in staged `.env.example`, `.env` in `.gitignore`
+- `envpeek tui [file]` — interactive terminal UI (arrows/j/k, `/` filter, `Enter` reveal, `s` show all, `?` help, `q` quit)
+- `envpeek watch [file]` — live-reload on file changes with debounce (`--interval`, `--command peek|check`)
+
+### Changed
+- Version bumped to 1.0.0
+- README updated with all 1.0.0 commands, flags, TUI keys, and git hook setup
+
 ## [0.5.1] - 2026-11-21
 
 ### Added

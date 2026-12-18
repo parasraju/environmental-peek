@@ -1,6 +1,6 @@
 {
   "name": "environmental-peek",
-  "version": "0.5.1",
+  "version": "1.0.0",
   "description": "Safely inspect .env files without leaking secrets — mask values, diff against .env.example, generate .env.example",
   "type": "module",
   "bin": {

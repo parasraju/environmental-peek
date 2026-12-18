@@ -48,3 +48,49 @@ export type {
   EnvDiffSummary,
   DiffOptions,
 } from "./types.js";
+
+// Project scanner
+export {
+  scanProject,
+  formatProjectScan,
+  type EnvFileEntry,
+  type KeyConflict,
+  type ProjectScanResult,
+  type ScanProjectOptions,
+} from "./project-scanner.js";
+
+// JSON Schema generation
+export {
+  generateSchema,
+  generateSchemaString,
+  type SchemaOptions,
+} from "./schema.js";
+
+// Git integration
+export {
+  isGitRepo,
+  getCommittedEnv,
+  gitDiffEnv,
+  getEnvHistory,
+  preCommitCheck,
+  formatGitDiff,
+  formatHistory,
+  formatPreCommit,
+  type GitEnvResult,
+  type GitHistoryEntry,
+  type PreCommitResult,
+} from "./git.js";
+
+// Interactive TUI
+export {
+  launchTui,
+  type TuiOptions,
+  type TuiState,
+} from "./tui.js";
+
+// Watch mode
+export {
+  watchEnv,
+  type WatchOptions,
+  type WatchHandle,
+} from "./watcher.js";

@@ -7,10 +7,15 @@ import { diffEnvs, formatDiff, formatDiffJson } from "./diff.js";
 import { generateExample, buildExampleJson } from "./generator.js";
 import { validateEnv, formatValidation } from "./validator.js";
 import { filterEntries } from "./filter.js";
+import { scanProject, formatProjectScan } from "./project-scanner.js";
+import { generateSchemaString } from "./schema.js";
+import { gitDiffEnv, getEnvHistory, preCommitCheck, formatGitDiff, formatHistory, formatPreCommit, isGitRepo } from "./git.js";
+import { launchTui } from "./tui.js";
+import { watchEnv } from "./watcher.js";
 import type { CliOptions } from "./types.js";
 
 // Bug fix (v0.2.2): keep in sync with package.json (envpeek --version).
-const VERSION = "0.5.1";
+const VERSION = "1.0.0";
 
 function printHelp(): void {
   const help = `
@@ -21,30 +26,46 @@ Usage:
   envpeek diff <base> [target] [options]
   envpeek example [file] [options]
   envpeek check [file] [options]
+  envpeek scan [dir] [options]
+  envpeek schema [file] [options]
+  envpeek git [subcommand] [options]
+  envpeek tui [file] [options]
+  envpeek watch [file] [options]
 
 Commands:
   diff <base> [target]    Compare two env files (default target: .env)
   example [file]          Generate a clean .env.example with placeholders (alias: gen-example)
   check [file]            Validate types, URLs, ports, placeholder leaks, duplicate keys, and bad quoting (alias: lint)
+  scan [dir]              Scan a directory tree for .env files and show an aggregate report
+  schema [file]           Generate a JSON Schema (draft-07) from an env file
+  git [subcommand]        Git integration: diff, history, pre-commit
+  tui [file]              Interactive terminal UI for browsing env files
+  watch [file]            Watch an env file for changes and re-display live
 
-Arguments:
-  file                    Path to env file (default: .env)
+Git subcommands:
+  git diff [file]         Compare local .env against the committed version (HEAD)
+  git history [file]      Show git log history for an env file
+  git pre-commit          Run pre-commit checks (no .env staged, no secrets in .env.example)
 
 Options:
   -f, --file <path>       Specify env file path
   --example               Alias for the example subcommand (generate .env.example)
-  -o, --output <path>     Write generated example to file instead of stdout
+  -o, --output <path>     Write generated output to file instead of stdout
   --force                 Overwrite an existing output file (with -o)
   --filter <query>        Filter variables matching query (key or value)
   -k, --key <name>        Lookup a specific key exactly
   --show                  Reveal secret values (use with caution)
   --raw                   Alias for --show (reveal raw values)
-  --json                  Output as JSON (peek, diff, check, and example; secrets still masked)
+  --json                  Output as JSON (peek, diff, check, scan, schema, git, and example; secrets still masked)
   --no-color              Disable ANSI colors
   --quiet                 Only show warnings/errors
   --sort                  Sort variables alphabetically
   --strict                Strict mode for checks (fails on placeholders)
   --style <name>          Placeholder style for example: bracket, dummy, empty
+  --recursive             For scan: recurse into subdirectories (default: true)
+  --depth <n>             For scan: max directory depth (default: 10)
+  --limit <n>             For git history: max entries to show (default: 10)
+  --interval <ms>         For watch: debounce interval (default: 300)
   -h, --help              Show help
   -v, --version           Show version
 
@@ -56,8 +77,17 @@ Examples:
   envpeek diff .env.example .env
   envpeek example .env -o .env.example
   envpeek example .env --json
-  envpeek --example .env > .env.example
   envpeek check .env --strict
+  envpeek scan ./my-project
+  envpeek scan --json
+  envpeek schema .env -o env.schema.json
+  envpeek schema .env --strict
+  envpeek git diff
+  envpeek git history .env.production --limit 20
+  envpeek git pre-commit
+  envpeek tui .env
+  envpeek watch .env
+  envpeek watch .env --command check
   cat .env | envpeek -
 
 Security:
@@ -72,6 +102,12 @@ type ParsedCliOptions = CliOptions & {
   positionalFile2?: string;
   output?: string;
   force?: boolean;
+  recursive?: boolean;
+  depth?: number;
+  limit?: number;
+  interval?: number;
+  watchCommand?: "peek" | "check";
+  gitSubcommand?: "diff" | "history" | "pre-commit";
 };
 
 function parseArgs(argv: string[]): ParsedCliOptions {
@@ -100,6 +136,35 @@ function parseArgs(argv: string[]): ParsedCliOptions {
       i = 1;
     } else if (first === "check" || first === "lint") {
       opts.command = "check";
+      i = 1;
+    } else if (first === "scan") {
+      opts.command = "scan";
+      i = 1;
+    } else if (first === "schema") {
+      opts.command = "schema";
+      i = 1;
+    } else if (first === "git") {
+      opts.command = "git";
+      i = 1;
+      // Parse git subcommand
+      if (i < args.length && !args[i].startsWith("-")) {
+        const sub = args[i];
+        if (sub === "diff") {
+          opts.gitSubcommand = "diff";
+          i++;
+        } else if (sub === "history" || sub === "log") {
+          opts.gitSubcommand = "history";
+          i++;
+        } else if (sub === "pre-commit" || sub === "precommit") {
+          opts.gitSubcommand = "pre-commit";
+          i++;
+        }
+      }
+    } else if (first === "tui" || first === "interactive") {
+      opts.command = "tui";
+      i = 1;
+    } else if (first === "watch") {
+      opts.command = "watch";
       i = 1;
     }
   }
@@ -193,6 +258,82 @@ function parseArgs(argv: string[]): ParsedCliOptions {
       i++;
     } else if (arg.startsWith("--style=")) {
       opts.placeholderStyle = arg.split("=", 2)[1] as "bracket" | "dummy" | "empty";
+    } else if (arg === "--recursive") {
+      opts.recursive = true;
+    } else if (arg === "--no-recursive") {
+      opts.recursive = false;
+    } else if (arg === "--depth") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("-")) {
+        console.error(`✗ Missing value for ${arg}`);
+        process.exit(2);
+      }
+      opts.depth = parseInt(next, 10);
+      if (isNaN(opts.depth) || opts.depth < 1) {
+        console.error(`✗ --depth must be a positive integer`);
+        process.exit(2);
+      }
+      i++;
+    } else if (arg.startsWith("--depth=")) {
+      const val = parseInt(arg.split("=", 2)[1], 10);
+      if (isNaN(val) || val < 1) {
+        console.error(`✗ --depth must be a positive integer`);
+        process.exit(2);
+      }
+      opts.depth = val;
+    } else if (arg === "--limit") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("-")) {
+        console.error(`✗ Missing value for ${arg}`);
+        process.exit(2);
+      }
+      opts.limit = parseInt(next, 10);
+      if (isNaN(opts.limit) || opts.limit < 1) {
+        console.error(`✗ --limit must be a positive integer`);
+        process.exit(2);
+      }
+      i++;
+    } else if (arg.startsWith("--limit=")) {
+      const val = parseInt(arg.split("=", 2)[1], 10);
+      if (isNaN(val) || val < 1) {
+        console.error(`✗ --limit must be a positive integer`);
+        process.exit(2);
+      }
+      opts.limit = val;
+    } else if (arg === "--interval") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("-")) {
+        console.error(`✗ Missing value for ${arg}`);
+        process.exit(2);
+      }
+      opts.interval = parseInt(next, 10);
+      if (isNaN(opts.interval) || opts.interval < 50) {
+        console.error(`✗ --interval must be an integer >= 50`);
+        process.exit(2);
+      }
+      i++;
+    } else if (arg.startsWith("--interval=")) {
+      const val = parseInt(arg.split("=", 2)[1], 10);
+      if (isNaN(val) || val < 50) {
+        console.error(`✗ --interval must be an integer >= 50`);
+        process.exit(2);
+      }
+      opts.interval = val;
+    } else if (arg === "--command") {
+      const next = args[i + 1];
+      if (!next || (next !== "peek" && next !== "check")) {
+        console.error(`✗ --command must be "peek" or "check"`);
+        process.exit(2);
+      }
+      opts.watchCommand = next;
+      i++;
+    } else if (arg.startsWith("--command=")) {
+      const val = arg.slice("--command=".length);
+      if (val !== "peek" && val !== "check") {
+        console.error(`✗ --command must be "peek" or "check"`);
+        process.exit(2);
+      }
+      opts.watchCommand = val;
     } else if (arg === "--file" || arg === "-f") {
       const next = args[i + 1];
       if (!next || next.startsWith("-")) {
@@ -313,8 +454,8 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  if (opts.output !== undefined && opts.command !== "example") {
-    console.error("✗ Unknown option: --output (only supported with example)");
+  if (opts.output !== undefined && opts.command !== "example" && opts.command !== "schema") {
+    console.error("✗ Unknown option: --output (only supported with example and schema)");
     console.error("Try: envpeek --help");
     process.exit(1);
   }
@@ -412,6 +553,168 @@ async function main(): Promise<void> {
 
     console.log(jsonOutput ?? example);
     process.exit(0);
+  }
+
+  // Handle scan subcommand
+  if (opts.command === "scan") {
+    const scanDir = opts.positionalFile || ".";
+    const resolvedDir = isAbsolute(scanDir) ? scanDir : resolve(process.cwd(), scanDir);
+    const scanResult = scanProject(resolvedDir, {
+      recursive: opts.recursive !== false,
+      maxDepth: opts.depth,
+    });
+
+    if (opts.json) {
+      console.log(formatProjectScan(scanResult, { json: true, show: opts.show, noColor: opts.noColor }));
+    } else {
+      console.log(formatProjectScan(scanResult, { show: opts.show, noColor: opts.noColor }));
+    }
+    process.exit(0);
+  }
+
+  // Handle schema subcommand
+  if (opts.command === "schema") {
+    const targetInput = getTargetFile(opts);
+    const content = readEnvContent(targetInput, useColor);
+    const schemaOptions = {
+      strict: opts.strict,
+      includeExamples: true,
+    };
+    const schemaOutput = generateSchemaString(content, schemaOptions);
+
+    if (opts.output) {
+      const resolvedOut = isAbsolute(opts.output)
+        ? opts.output
+        : resolve(process.cwd(), opts.output);
+
+      if (existsSync(resolvedOut) && !opts.force) {
+        console.error(
+          color(
+            `✗ ${opts.output} already exists — use --force to overwrite`,
+            "red",
+            useColor
+          )
+        );
+        process.exit(1);
+      }
+
+      const outDir = dirname(resolvedOut);
+      const tmpFile = join(
+        outDir,
+        `.envpeek-tmp-${process.pid}-${Date.now()}`
+      );
+      try {
+        writeFileSync(tmpFile, schemaOutput + "\n", "utf-8");
+        renameSync(tmpFile, resolvedOut);
+      } catch (err) {
+        try {
+          if (existsSync(tmpFile)) unlinkSync(tmpFile);
+        } catch {
+          // ignore cleanup error
+        }
+        console.error(
+          color(
+            `✗ Failed to write ${opts.output}: ${(err as Error).message}`,
+            "red",
+            useColor
+          )
+        );
+        process.exit(1);
+      }
+
+      console.log(`Wrote JSON Schema to ${opts.output}`);
+      process.exit(0);
+    }
+
+    console.log(schemaOutput);
+    process.exit(0);
+  }
+
+  // Handle git subcommand
+  if (opts.command === "git") {
+    const gitSub = opts.gitSubcommand || "diff";
+
+    if (gitSub === "diff") {
+      const targetInput = getTargetFile(opts);
+      const gitResult = gitDiffEnv(targetInput);
+
+      if (!gitResult.isRepo) {
+        console.error(color("✗ Not a git repository", "red", useColor));
+        process.exit(1);
+      }
+
+      if (opts.json) {
+        console.log(formatGitDiff(gitResult, { json: true, noColor: opts.noColor }));
+      } else {
+        console.log(formatGitDiff(gitResult, { noColor: opts.noColor }));
+      }
+      process.exit(gitResult.status === "modified" ? 1 : 0);
+    }
+
+    if (gitSub === "history") {
+      const targetInput = getTargetFile(opts);
+      if (!isGitRepo()) {
+        console.error(color("✗ Not a git repository", "red", useColor));
+        process.exit(1);
+      }
+      const history = getEnvHistory(targetInput, opts.limit || 10);
+
+      if (opts.json) {
+        console.log(formatHistory(history, targetInput, { json: true, noColor: opts.noColor }));
+      } else {
+        console.log(formatHistory(history, targetInput, { noColor: opts.noColor }));
+      }
+      process.exit(0);
+    }
+
+    if (gitSub === "pre-commit") {
+      if (!isGitRepo()) {
+        console.error(color("✗ Not a git repository", "red", useColor));
+        process.exit(1);
+      }
+      const preCommit = preCommitCheck();
+
+      if (opts.json) {
+        console.log(formatPreCommit(preCommit, { json: true, noColor: opts.noColor }));
+      } else {
+        console.log(formatPreCommit(preCommit, { noColor: opts.noColor }));
+      }
+      process.exit(preCommit.passed ? 0 : 1);
+    }
+
+    console.error(`✗ Unknown git subcommand: ${gitSub}`);
+    console.error("Try: envpeek git diff | history | pre-commit");
+    process.exit(2);
+  }
+
+  // Handle tui subcommand
+  if (opts.command === "tui") {
+    const targetInput = getTargetFile(opts);
+    await launchTui({
+      file: targetInput,
+      show: opts.show,
+      noColor: opts.noColor,
+    });
+    process.exit(process.exitCode ?? 0);
+  }
+
+  // Handle watch subcommand
+  if (opts.command === "watch") {
+    const targetInput = getTargetFile(opts);
+    const handle = watchEnv({
+      file: targetInput,
+      interval: opts.interval,
+      noColor: opts.noColor,
+      show: opts.show,
+      command: opts.watchCommand || "peek",
+    });
+
+    // Keep alive until Ctrl+C
+    process.on("SIGINT", () => {
+      handle.stop();
+      process.exit(0);
+    });
+    return; // Don't call process.exit — watch runs indefinitely
   }
 
   // Read target file for peek or check

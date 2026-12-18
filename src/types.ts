@@ -15,7 +15,7 @@ export interface ParseResult {
 export interface CliOptions {
   file?: string;
   positionalFile?: string;
-  command?: "diff" | "example" | "check";
+  command?: "diff" | "example" | "check" | "scan" | "schema" | "git" | "tui" | "watch";
   targetFile?: string;
   filter?: string;
   key?: string;
