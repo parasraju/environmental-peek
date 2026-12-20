@@ -199,7 +199,7 @@ Sensitive keys never include their value as an example; they get a description a
 - Generates a JSON Schema (draft-07) with type inference for validation tooling.
 - Compares your local env file against the committed `HEAD` version, and checks git history.
 - Provides pre-commit checks that keep real `.env` files out of commits.
-- Ships an interactive TUI and a live watch mode.
+- interactive TUI and a live watch mode.
 - Prints one JSON document from `example --json`, with placeholders for sensitive keys.
 - Has no runtime dependencies.
 
