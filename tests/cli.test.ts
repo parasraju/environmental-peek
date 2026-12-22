@@ -35,6 +35,8 @@ describe("CLI", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("envpeek");
     expect(r.stdout).toContain("Usage");
+    expect(r.stdout).toContain("npx environmental-peek");
+    expect(r.stdout).not.toContain("npx envpeek");
     expect(r.stdout).toContain("--example");
     expect(r.stdout).toContain("--output");
     expect(r.stdout).toContain("--force");
@@ -53,7 +55,7 @@ describe("CLI", () => {
   it("shows version", () => {
     const r = runCli("--version");
     expect(r.status).toBe(0);
-    expect(r.stdout.trim()).toBe("1.0.1");
+    expect(r.stdout.trim()).toBe("1.0.2");
   });
 
   it("errors on missing file", () => {

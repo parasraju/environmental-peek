@@ -15,7 +15,7 @@ import { watchEnv } from "./watcher.js";
 import type { CliOptions } from "./types.js";
 
 // Bug fix (v0.2.2): keep in sync with package.json (envpeek --version).
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 
 function printHelp(): void {
   const help = `
@@ -70,7 +70,7 @@ Options:
   -v, --version           Show version
 
 Examples:
-  npx envpeek
+  npx environmental-peek
   envpeek .env.local
   envpeek --filter API
   envpeek -k DATABASE_URL

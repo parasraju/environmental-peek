@@ -1,6 +1,6 @@
 {
   "name": "environmental-peek",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Safely inspect .env files without leaking secrets — mask values, diff against .env.example, generate .env.example",
   "type": "module",
   "bin": {
@@ -27,7 +27,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test:run && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run build && npm run test:run"
   },
   "repository": {
     "type": "git",

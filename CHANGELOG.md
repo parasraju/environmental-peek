@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.2] - 2026-12-22
+
+### Fixed
+- Use `npx environmental-peek` in the README and CLI help so npm resolves the correct package. The installed `envpeek` command alias is unchanged.
+- Build the CLI before running publish-time tests, so publishing works from a clean checkout.
+
 ## [1.0.1] - 2026-12-18
 
 ### Changed

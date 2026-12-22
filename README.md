@@ -64,7 +64,7 @@ npm install -g environmental-peek
 Run it without a global install.
 
 ```bash
-npx envpeek
+npx environmental-peek
 ```
 
 ## Usage
@@ -173,7 +173,7 @@ Add it to your hook, for example `.git/hooks/pre-commit`:
 
 ```bash
 #!/bin/sh
-npx envpeek git pre-commit || exit 1
+npx environmental-peek git pre-commit || exit 1
 ```
 
 ### JSON Schema
