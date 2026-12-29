@@ -157,21 +157,7 @@ function parseValue(raw: string): string {
 
   if (value === "") return "";
 
-  // Check for quoted string (single or double)
-  if ((value.startsWith('"') && value.endsWith('"') && value.length >= 2) || (value.startsWith("'") && value.endsWith("'") && value.length >= 2)) {
-    // Check if it's multiline quoted: starts and ends with same quote but contains newline
-    const quote = value[0];
-    let inner = value.slice(1, -1);
-    // Handle multiline: inner may contain newlines already
-    if (quote === '"') {
-      inner = unescapeDoubleQuoted(inner);
-    }
-    // For single quotes, no escaping (preserve as-is)
-    return inner;
-  }
-
-  // Handle case where value starts with quote but we already handled multiline accumulation above
-  // If value is something like "\"hello world\" # comment" -> need to extract quoted part
+  // Find the first closing value quote; an inline comment may contain more quotes.
   if (value.startsWith('"') || value.startsWith("'")) {
     const quote = value[0];
     // Find closing quote
@@ -191,6 +177,15 @@ function parseValue(raw: string): string {
         endIdx = ci;
         break;
       }
+    }
+    // Keep the legacy interpretation of a value ending with its opening quote
+    // unless the first closing quote is followed by an inline comment. In
+    // particular, single-quoted values preserve literal backslashes and quotes.
+    if (value.length >= 2 && value.endsWith(quote) &&
+        (endIdx === -1 || !value.slice(endIdx + 1).trimStart().startsWith("#"))) {
+      let inner = value.slice(1, -1);
+      if (quote === '"') inner = unescapeDoubleQuoted(inner);
+      return inner;
     }
     if (endIdx !== -1) {
       let inner = value.slice(1, endIdx);
