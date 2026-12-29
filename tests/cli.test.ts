@@ -6,16 +6,18 @@ import { join, resolve } from "node:path";
 
 const CLI_PATH = resolve("dist/cli.js");
 
-function runCli(args: string, cwd?: string, env: Record<string, string> = {}): { stdout: string; stderr: string; status: number } {
-  const result = spawnSync("node", [CLI_PATH, ...args.split(" ").filter(Boolean)], {
+function runCli(args: readonly string[], cwd?: string, env: Record<string, string> = {}): { stdout: string; stderr: string; status: number } {
+  const result = spawnSync(process.execPath, [CLI_PATH, ...args], {
     cwd: cwd || process.cwd(),
     env: { ...process.env, ...env },
     encoding: "utf-8",
   });
+  if (result.error) throw result.error;
+  if (result.status === null) throw new Error(`CLI did not exit normally: ${result.signal}`);
   return {
     stdout: result.stdout || "",
     stderr: result.stderr || "",
-    status: result.status ?? 0,
+    status: result.status,
   };
 }
 
@@ -23,7 +25,7 @@ describe("CLI", () => {
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = mkdtempSync(join(tmpdir(), "envpeek-cli-"));
+    tmpDir = mkdtempSync(join(tmpdir(), "envpeek cli-"));
   });
 
   afterEach(() => {
@@ -31,7 +33,7 @@ describe("CLI", () => {
   });
 
   it("shows help", () => {
-    const r = runCli("--help");
+    const r = runCli(["--help"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("envpeek");
     expect(r.stdout).toContain("Usage");
@@ -46,20 +48,20 @@ describe("CLI", () => {
   });
 
   it("check --help mentions duplicate keys and bad quoting", () => {
-    const r = runCli("check --help");
+    const r = runCli(["check", "--help"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("duplicate keys");
     expect(r.stdout).toContain("bad quoting");
   });
 
   it("shows version", () => {
-    const r = runCli("--version");
+    const r = runCli(["--version"]);
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe("1.0.2");
   });
 
   it("errors on missing file", () => {
-    const r = runCli(".env", tmpDir);
+    const r = runCli([".env"], tmpDir);
     expect([3, 1]).toContain(r.status);
     expect(r.stderr).toContain("Could not find");
   });
@@ -67,7 +69,7 @@ describe("CLI", () => {
   it("reads custom file", () => {
     const file = join(tmpDir, ".env.local");
     writeFileSync(file, "PORT=3000\nAPI_KEY=secret123");
-    const r = runCli(".env.local", tmpDir);
+    const r = runCli([".env.local"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("PORT");
     expect(r.stdout).not.toContain("secret123");
@@ -76,7 +78,7 @@ describe("CLI", () => {
   it("supports --file flag", () => {
     const file = join(tmpDir, "custom.env");
     writeFileSync(file, "PORT=3000");
-    const r = runCli(`--file ${file}`);
+    const r = runCli(["--file", file]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("PORT");
   });
@@ -84,7 +86,7 @@ describe("CLI", () => {
   it("masks secrets by default", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=super-secret-value-123\nPORT=3000");
-    const r = runCli(".env", tmpDir);
+    const r = runCli([".env"], tmpDir);
     expect(r.stdout).not.toContain("super-secret-value-123");
     expect(r.stdout).toContain("PORT");
     expect(r.stdout).toContain("3000");
@@ -93,7 +95,7 @@ describe("CLI", () => {
   it("reveals with --show", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=super-secret-value-123");
-    const r = runCli("--show .env", tmpDir);
+    const r = runCli(["--show", ".env"], tmpDir);
     expect(r.stdout).toContain("super-secret-value-123");
     expect(r.stderr).toContain("WARNING");
   });
@@ -101,7 +103,7 @@ describe("CLI", () => {
   it("outputs JSON masked", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=super-secret-value-123\nPORT=3000");
-    const r = runCli("--json .env", tmpDir);
+    const r = runCli(["--json", ".env"], tmpDir);
     expect(r.status).toBe(0);
     const obj = JSON.parse(r.stdout);
     expect(obj.variables.find((v: { key: string }) => v.key === "API_KEY").value).not.toBe("super-secret-value-123");
@@ -111,7 +113,7 @@ describe("CLI", () => {
   it("outputs JSON revealed with --show", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=super-secret-value-123");
-    const r = runCli("--json --show .env", tmpDir);
+    const r = runCli(["--json", "--show", ".env"], tmpDir);
     const obj = JSON.parse(r.stdout);
     expect(obj.variables[0].value).toBe("super-secret-value-123");
   });
@@ -119,14 +121,14 @@ describe("CLI", () => {
   it("respects NO_COLOR", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000");
-    const r = runCli(".env", tmpDir, { NO_COLOR: "1" });
+    const r = runCli([".env"], tmpDir, { NO_COLOR: "1" });
     expect(r.stdout).not.toContain("\x1b[");
   });
 
   it("handles --no-color flag", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000");
-    const r = runCli("--no-color .env", tmpDir);
+    const r = runCli(["--no-color", ".env"], tmpDir);
     expect(r.stdout).not.toContain("\x1b[");
   });
 
@@ -134,13 +136,13 @@ describe("CLI", () => {
     const file = join(tmpDir, ".env");
     const secret = "super-secret-value-123-xyz";
     writeFileSync(file, `API_KEY=${secret}\nTOKEN=${secret}\nPORT=3000`);
-    const r = runCli(".env", tmpDir);
+    const r = runCli([".env"], tmpDir);
     expect(r.stdout).not.toContain(secret);
     expect(r.stderr).not.toContain(secret);
   });
 
   it("supports stdin with -", () => {
-    const result = spawnSync("node", [CLI_PATH, "-"], {
+    const result = spawnSync(process.execPath, [CLI_PATH, "-"], {
       input: "PORT=3000\nAPI_KEY=secret123\n",
       encoding: "utf-8",
     });
@@ -152,7 +154,7 @@ describe("CLI", () => {
   it("handles --sort", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "Z_KEY=1\nA_KEY=2");
-    const r = runCli("--sort .env", tmpDir);
+    const r = runCli(["--sort", ".env"], tmpDir);
     const aIdx = r.stdout.indexOf("A_KEY");
     const zIdx = r.stdout.indexOf("Z_KEY");
     expect(aIdx).toBeLessThan(zIdx);
@@ -161,7 +163,7 @@ describe("CLI", () => {
   it("filters variables with --filter", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "DATABASE_URL=postgres://localhost\nPORT=3000\nAPI_KEY=xyz");
-    const r = runCli("--filter DATA .env", tmpDir);
+    const r = runCli(["--filter", "DATA", ".env"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("DATABASE_URL");
     expect(r.stdout).not.toContain("PORT");
@@ -170,7 +172,7 @@ describe("CLI", () => {
   it("filters single variable with --key", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000\nAPI_KEY=xyz");
-    const r = runCli("-k PORT .env", tmpDir);
+    const r = runCli(["-k", "PORT", ".env"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("PORT");
     expect(r.stdout).not.toContain("API_KEY");
@@ -181,7 +183,7 @@ describe("CLI", () => {
     const target = join(tmpDir, ".env");
     writeFileSync(base, "PORT=3000\nSECRET=your_secret");
     writeFileSync(target, "PORT=3000");
-    const r = runCli(`diff ${base} ${target}`, tmpDir);
+    const r = runCli(["diff", base, target], tmpDir);
     expect(r.status).toBe(1); // has differences
     expect(r.stdout).toContain("envpeek diff");
     expect(r.stdout.toLowerCase()).toContain("missing in");
@@ -191,7 +193,7 @@ describe("CLI", () => {
   it("supports example subcommand", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000\nAPI_KEY=supersecret");
-    const r = runCli(`example ${file}`, tmpDir);
+    const r = runCli(["example", file], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("PORT=3000");
     expect(r.stdout).toContain("API_KEY=<your-api_key>");
@@ -201,13 +203,13 @@ describe("CLI", () => {
   it("supports --example flag alias with identical output to example subcommand", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "# Config\nPORT=3000\nAPI_KEY=sk_test_fake123\nNODE_ENV=development");
-    const subRes = runCli(`example ${file}`, tmpDir);
-    const flagRes = runCli(`--example ${file}`, tmpDir);
+    const subRes = runCli(["example", file], tmpDir);
+    const flagRes = runCli(["--example", file], tmpDir);
     expect(flagRes.status).toBe(0);
     expect(flagRes.stdout).toBe(subRes.stdout);
 
     // Composes with --style and -f. Text output (no --json) stays the v0.3.0 lines.
-    const styleRes = runCli(`--example -f ${file} --style dummy`, tmpDir);
+    const styleRes = runCli(["--example", "-f", file, "--style", "dummy"], tmpDir);
     expect(styleRes.status).toBe(0);
     expect(styleRes.stdout).toContain("API_KEY=your_api_key_here");
     expect(styleRes.stdout).not.toContain("sk_test_fake123");
@@ -216,11 +218,11 @@ describe("CLI", () => {
   it("errors when --example is combined with diff or check", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000");
-    const diffRes = runCli(`diff ${file} ${file} --example`, tmpDir);
+    const diffRes = runCli(["diff", file, file, "--example"], tmpDir);
     expect(diffRes.status).toBe(2);
     expect(diffRes.stderr).toContain("Unknown option: --example");
 
-    const checkRes = runCli(`check ${file} --example`, tmpDir);
+    const checkRes = runCli(["check", file, "--example"], tmpDir);
     expect(checkRes.status).toBe(2);
     expect(checkRes.stderr).toContain("Unknown option: --example");
   });
@@ -230,8 +232,8 @@ describe("CLI", () => {
     const outFile = join(tmpDir, ".env.example");
     writeFileSync(file, "# App\r\nPORT=3000\r\nAPI_KEY=sk_test_fake123\r\nNODE_ENV=development");
 
-    const stdoutRes = runCli(`example ${file}`, tmpDir);
-    const writeRes = runCli(`example ${file} -o ${outFile}`, tmpDir);
+    const stdoutRes = runCli(["example", file], tmpDir);
+    const writeRes = runCli(["example", file, "-o", outFile], tmpDir);
 
     expect(writeRes.status).toBe(0);
     expect(writeRes.stdout.trim()).toBe(`Wrote 3 keys to ${outFile}`);
@@ -250,13 +252,13 @@ describe("CLI", () => {
     writeFileSync(file, "PORT=3000\nAPI_KEY=sk_test_fake123");
     writeFileSync(outFile, originalContent);
 
-    const failRes = runCli(`--example ${file} -o ${outFile}`, tmpDir);
+    const failRes = runCli(["--example", file, "-o", outFile], tmpDir);
     expect(failRes.status).toBe(1);
     expect(failRes.stderr).toContain(`✗ ${outFile} already exists — use --force to overwrite`);
     expect(readFileSync(outFile, "utf-8")).toBe(originalContent);
 
     // Overwrites when --force is passed
-    const forceRes = runCli(`--example ${file} --output=${outFile} --force`, tmpDir);
+    const forceRes = runCli(["--example", file, `--output=${outFile}`, "--force"], tmpDir);
     expect(forceRes.status).toBe(0);
     expect(forceRes.stdout.trim()).toBe(`Wrote 2 keys to ${outFile}`);
     const updatedContent = readFileSync(outFile, "utf-8");
@@ -270,7 +272,7 @@ describe("CLI", () => {
     const outFile = join(tmpDir, ".env.example");
     writeFileSync(file, "API_KEY=sk_test_fake123\nDATABASE_URL=postgres://user:fake_pass@localhost:5432/db");
 
-    const r = runCli(`--example ${file} -o=${outFile}`, tmpDir);
+    const r = runCli(["--example", file, `-o=${outFile}`], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).not.toContain("sk_test_fake123");
     expect(r.stdout).not.toContain("fake_pass");
@@ -286,7 +288,7 @@ describe("CLI", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000\nAPI_KEY=sk_test_fake123");
 
-    const r = runCli(`--example ${file} --force`, tmpDir);
+    const r = runCli(["--example", file, "--force"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stderr).toContain("Note: --force only applies with -o");
     expect(r.stdout).toContain("PORT=3000");
@@ -297,15 +299,15 @@ describe("CLI", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000");
 
-    const r1 = runCli(`example ${file} -o`, tmpDir);
+    const r1 = runCli(["example", file, "-o"], tmpDir);
     expect(r1.status).toBe(1);
     expect(r1.stderr).toContain("✗ --output needs a path");
 
-    const r2 = runCli(`--example ${file} --output --force`, tmpDir);
+    const r2 = runCli(["--example", file, "--output", "--force"], tmpDir);
     expect(r2.status).toBe(1);
     expect(r2.stderr).toContain("✗ --output needs a path");
 
-    const r3 = runCli(`--example ${file} -o=`, tmpDir);
+    const r3 = runCli(["--example", file, "-o="], tmpDir);
     expect(r3.status).toBe(1);
     expect(r3.stderr).toContain("✗ --output needs a path");
   });
@@ -315,12 +317,12 @@ describe("CLI", () => {
     const outFile = join(tmpDir, "out.txt");
     writeFileSync(file, "PORT=3000");
 
-    const diffRes = runCli(`diff ${file} ${file} --output ${outFile}`, tmpDir);
+    const diffRes = runCli(["diff", file, file, "--output", outFile], tmpDir);
     expect(diffRes.status).toBe(1);
     expect(diffRes.stderr).toContain("Unknown option: --output");
     expect(existsSync(outFile)).toBe(false);
 
-    const checkRes = runCli(`check ${file} -o ${outFile}`, tmpDir);
+    const checkRes = runCli(["check", file, "-o", outFile], tmpDir);
     expect(checkRes.status).toBe(1);
     expect(checkRes.stderr).toContain("Unknown option: --output");
     expect(existsSync(outFile)).toBe(false);
@@ -331,7 +333,7 @@ describe("CLI", () => {
     const badOut = join(tmpDir, "nonexistent_dir", ".env.example");
     writeFileSync(file, "PORT=3000\nAPI_KEY=sk_test_fake123");
 
-    const r = runCli(`example ${file} -o ${badOut}`, tmpDir);
+    const r = runCli(["example", file, "-o", badOut], tmpDir);
     expect(r.status).toBe(1);
     expect(r.stdout).toBe("");
     expect(r.stderr).toContain("✗ Failed to write");
@@ -342,7 +344,7 @@ describe("CLI", () => {
   it("prints byte-identical text example output without --json", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000\nAPI_KEY=sk_test_fake123\n");
-    const r = runCli(`example ${file}`, tmpDir);
+    const r = runCli(["example", file], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("PORT=3000\nAPI_KEY=<your-api_key>\n\n");
     expect(r.stdout).not.toContain("sk_test_fake123");
@@ -351,7 +353,7 @@ describe("CLI", () => {
   it("example --json prints variables in file order with placeholder flags", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=sk_test_fake123\nPORT=3000\n");
-    const r = runCli(`example ${file} --json`, tmpDir);
+    const r = runCli(["example", file, "--json"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
     const obj = JSON.parse(r.stdout);
@@ -367,7 +369,7 @@ describe("CLI", () => {
     expect(r.stdout).toContain("\n  ");
     expect(r.stdout).not.toContain("sk_test_fake123");
 
-    const alias = runCli(`--example ${file} --json`, tmpDir);
+    const alias = runCli(["--example", file, "--json"], tmpDir);
     expect(alias.status).toBe(0);
     expect(alias.stdout).toBe(r.stdout);
   });
@@ -378,8 +380,8 @@ describe("CLI", () => {
       file,
       "# comment\nPORT=3000\n\nAPI_KEY=sk_test_fake123\nNODE_ENV=development\n"
     );
-    const text = runCli(`example ${file}`, tmpDir);
-    const json = runCli(`example ${file} --json`, tmpDir);
+    const text = runCli(["example", file], tmpDir);
+    const json = runCli(["example", file, "--json"], tmpDir);
     expect(text.status).toBe(0);
     expect(json.status).toBe(0);
 
@@ -410,8 +412,8 @@ describe("CLI", () => {
     const secret = "sk_test_fake123";
     writeFileSync(file, `API_KEY=${secret}\nPORT=3000\n`);
 
-    const plain = runCli(`example ${file} --json`, tmpDir);
-    const shown = runCli(`example ${file} --json --show`, tmpDir);
+    const plain = runCli(["example", file, "--json"], tmpDir);
+    const shown = runCli(["example", file, "--json", "--show"], tmpDir);
     expect(plain.status).toBe(0);
     expect(shown.status).toBe(0);
     expect(plain.stdout).toBe(shown.stdout);
@@ -422,8 +424,8 @@ describe("CLI", () => {
 
     const outPlain = join(tmpDir, "plain.json");
     const outShown = join(tmpDir, "shown.json");
-    const writePlain = runCli(`example ${file} --json -o ${outPlain}`, tmpDir);
-    const writeShown = runCli(`example ${file} --json --show -o ${outShown}`, tmpDir);
+    const writePlain = runCli(["example", file, "--json", "-o", outPlain], tmpDir);
+    const writeShown = runCli(["example", file, "--json", "--show", "-o", outShown], tmpDir);
     expect(writePlain.status).toBe(0);
     expect(writeShown.status).toBe(0);
     const plainFile = readFileSync(outPlain, "utf-8");
@@ -438,7 +440,7 @@ describe("CLI", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "API_KEY=sk_test_fake123\nPORT=3000\n");
 
-    const dummy = runCli(`example ${file} --json --style dummy`, tmpDir);
+    const dummy = runCli(["example", file, "--json", "--style", "dummy"], tmpDir);
     expect(dummy.status).toBe(0);
     const dummyObj = JSON.parse(dummy.stdout);
     expect(dummyObj.style).toBe("dummy");
@@ -452,7 +454,7 @@ describe("CLI", () => {
     expect(dummyObj.variables[1].placeholder).toBe(false);
     expect(dummy.stdout).not.toContain("sk_test_fake123");
 
-    const empty = runCli(`example ${file} --json --style empty`, tmpDir);
+    const empty = runCli(["example", file, "--json", "--style", "empty"], tmpDir);
     expect(empty.status).toBe(0);
     const emptyObj = JSON.parse(empty.stdout);
     expect(emptyObj.style).toBe("empty");
@@ -476,7 +478,7 @@ describe("CLI", () => {
     const outFile = join(tmpDir, "env.json");
     writeFileSync(file, "API_KEY=sk_test_fake123\nPORT=3000\n");
 
-    const writeRes = runCli(`example ${file} --json -o ${outFile}`, tmpDir);
+    const writeRes = runCli(["example", file, "--json", "-o", outFile], tmpDir);
     expect(writeRes.status).toBe(0);
     expect(writeRes.stdout.trim()).toBe(`Wrote 2 keys to ${outFile}`);
     const written = readFileSync(outFile, "utf-8");
@@ -487,12 +489,12 @@ describe("CLI", () => {
     expect(writeRes.stdout).not.toContain("sk_test_fake123");
 
     const original = readFileSync(outFile);
-    const failRes = runCli(`example ${file} --json -o ${outFile}`, tmpDir);
+    const failRes = runCli(["example", file, "--json", "-o", outFile], tmpDir);
     expect(failRes.status).toBe(1);
     expect(failRes.stderr).toContain(`✗ ${outFile} already exists — use --force to overwrite`);
     expect(readFileSync(outFile)).toEqual(original);
 
-    const forceRes = runCli(`example ${file} --json --output ${outFile} --force`, tmpDir);
+    const forceRes = runCli(["example", file, "--json", "--output", outFile, "--force"], tmpDir);
     expect(forceRes.status).toBe(0);
     expect(forceRes.stdout.trim()).toBe(`Wrote 2 keys to ${outFile}`);
     const updated = JSON.parse(readFileSync(outFile, "utf-8"));
@@ -503,7 +505,7 @@ describe("CLI", () => {
   it("example --json on an empty .env prints keys 0 and an empty variables array", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "");
-    const r = runCli(`example ${file} --json`, tmpDir);
+    const r = runCli(["example", file, "--json"], tmpDir);
     expect(r.status).toBe(0);
     const obj = JSON.parse(r.stdout);
     expect(obj.keys).toBe(0);
@@ -515,7 +517,7 @@ describe("CLI", () => {
   it("supports check subcommand", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=notaport\nDATABASE_URL=postgres://localhost/db");
-    const r = runCli(`check ${file}`, tmpDir);
+    const r = runCli(["check", file], tmpDir);
     expect(r.status).toBe(1); // invalid port
     expect(r.stdout).toContain("envpeek check");
     expect(r.stdout).toContain("valid-port");
@@ -529,7 +531,7 @@ describe("CLI", () => {
         "\n"
       )
     );
-    const text = runCli(`check ${file} --no-color`, tmpDir);
+    const text = runCli(["check", file, "--no-color"], tmpDir);
     expect(text.status).toBe(1);
     expect(text.stdout).toContain("API_KEY");
     expect(text.stdout).toContain("line 4:");
@@ -541,7 +543,7 @@ describe("CLI", () => {
     expect(text.stderr).not.toContain("dup-alpha-sentinel");
     expect(text.stderr).not.toContain("dup-beta-sentinel");
 
-    const json = runCli(`check ${file} --json`, tmpDir);
+    const json = runCli(["check", file, "--json"], tmpDir);
     expect(json.status).toBe(1);
     expect(json.stdout).not.toContain("dup-alpha-sentinel");
     expect(json.stdout).not.toContain("dup-beta-sentinel");
@@ -558,7 +560,7 @@ describe("CLI", () => {
 
     const triple = join(tmpDir, "triple.env");
     writeFileSync(triple, "TOKEN=one-sentinel\nTOKEN=two-sentinel\nTOKEN=three-sentinel\n");
-    const tripleRun = runCli(`check ${triple} --json`, tmpDir);
+    const tripleRun = runCli(["check", triple, "--json"], tmpDir);
     expect(tripleRun.status).toBe(1);
     const tripleDups = JSON.parse(tripleRun.stdout).errors.filter((e: { rule: string }) => e.rule === "duplicate-key");
     expect(tripleDups.map((e: { line: number }) => e.line)).toEqual([2, 3]);
@@ -570,7 +572,7 @@ describe("CLI", () => {
   it("check reports unclosed quotes, mismatched quotes, and trailing characters", () => {
     const unclosed = join(tmpDir, "unclosed.env");
     writeFileSync(unclosed, 'SECRET="unclosed-sentinel\n');
-    const u = runCli(`check ${unclosed} --no-color`, tmpDir);
+    const u = runCli(["check", unclosed, "--no-color"], tmpDir);
     expect(u.status).toBe(1);
     expect(u.stdout).toContain("line 1:");
     expect(u.stdout).toContain("SECRET");
@@ -580,14 +582,14 @@ describe("CLI", () => {
 
     const unclosedSingle = join(tmpDir, "unclosed-single.env");
     writeFileSync(unclosedSingle, "SECRET='unclosed-single-sentinel\n");
-    const us = runCli(`check ${unclosedSingle} --no-color`, tmpDir);
+    const us = runCli(["check", unclosedSingle, "--no-color"], tmpDir);
     expect(us.status).toBe(1);
     expect(us.stdout).toContain("Unclosed quote [unclosed-quote]");
     expect(us.stdout).not.toContain("unclosed-single-sentinel");
 
     const mismatch = join(tmpDir, "mismatch.env");
     writeFileSync(mismatch, "TOKEN='mismatch-sentinel\"\n");
-    const m = runCli(`check ${mismatch} --no-color`, tmpDir);
+    const m = runCli(["check", mismatch, "--no-color"], tmpDir);
     expect(m.status).toBe(1);
     expect(m.stdout).toContain("TOKEN");
     expect(m.stdout).toContain("Mismatched quotes [mismatched-quotes]");
@@ -595,14 +597,14 @@ describe("CLI", () => {
 
     const mismatchOther = join(tmpDir, "mismatch-other.env");
     writeFileSync(mismatchOther, "TOKEN=\"mismatch-other-sentinel'\n");
-    const mo = runCli(`check ${mismatchOther} --no-color`, tmpDir);
+    const mo = runCli(["check", mismatchOther, "--no-color"], tmpDir);
     expect(mo.status).toBe(1);
     expect(mo.stdout).toContain("Mismatched quotes [mismatched-quotes]");
     expect(mo.stdout).not.toContain("mismatch-other-sentinel");
 
     const trail = join(tmpDir, "trail.env");
     writeFileSync(trail, 'NAME="trail-sentinel" trail-junk-sentinel\n');
-    const t = runCli(`check ${trail} --no-color`, tmpDir);
+    const t = runCli(["check", trail, "--no-color"], tmpDir);
     expect(t.status).toBe(1);
     expect(t.stdout).toContain("NAME");
     expect(t.stdout).toContain("Trailing characters after the closing quote [trailing-after-quote]");
@@ -623,7 +625,7 @@ describe("CLI", () => {
         'line-two"',
       ].join("\n")
     );
-    const o = runCli(`check ${ok} --no-color`, tmpDir);
+    const o = runCli(["check", ok, "--no-color"], tmpDir);
     expect(o.status).toBe(0);
     expect(o.stdout).toContain("No validation issues found");
     expect(o.stdout).not.toContain("Unclosed quote");
@@ -641,7 +643,7 @@ describe("CLI", () => {
   it("check ignores a duplicate that appears only in a comment", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "# API_KEY=commented-sentinel\nAPI_KEY=live-sentinel # API_KEY=after-hash-sentinel\n");
-    const r = runCli(`check ${file} --no-color`, tmpDir);
+    const r = runCli(["check", file, "--no-color"], tmpDir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("No validation issues found");
     expect(r.stdout).not.toContain("duplicate-key");
@@ -650,7 +652,7 @@ describe("CLI", () => {
     expect(r.stdout).not.toContain("live-sentinel");
     expect(r.stdout).not.toContain("after-hash-sentinel");
 
-    const json = runCli(`check ${file} --json`, tmpDir);
+    const json = runCli(["check", file, "--json"], tmpDir);
     expect(json.status).toBe(0);
     expect(JSON.parse(json.stdout).errors).toEqual([]);
     expect(json.stdout).not.toContain("commented-sentinel");
@@ -660,7 +662,7 @@ describe("CLI", () => {
   it("check on a clean file matches v0.4.0 output and exit code", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, "PORT=3000\nNODE_ENV=development\n");
-    const text = runCli(`check ${file} --no-color`, tmpDir);
+    const text = runCli(["check", file, "--no-color"], tmpDir);
     expect(text.status).toBe(0);
     expect(text.stderr).toBe("");
     expect(text.stdout).toBe(
@@ -678,7 +680,7 @@ describe("CLI", () => {
       ].join("\n")
     );
 
-    const json = runCli(`check ${file} --json`, tmpDir);
+    const json = runCli(["check", file, "--json"], tmpDir);
     expect(json.status).toBe(0);
     expect(json.stdout).toBe(
       JSON.stringify({ file, valid: true, errors: [], warnings: [], totalIssues: 0 }, null, 2) + "\n"
@@ -686,14 +688,14 @@ describe("CLI", () => {
 
     const empty = join(tmpDir, "empty.env");
     writeFileSync(empty, "");
-    const emptyRun = runCli(`check ${empty} --no-color`, tmpDir);
+    const emptyRun = runCli(["check", empty, "--no-color"], tmpDir);
     expect(emptyRun.status).toBe(0);
     expect(emptyRun.stdout).toContain("No validation issues found");
     expect(emptyRun.stdout).toContain("0 errors, 0 warnings");
 
     const comments = join(tmpDir, "comments.env");
     writeFileSync(comments, "# API_KEY=ignored-sentinel\n\n# PORT=1\n");
-    const commentsRun = runCli(`check ${comments} --no-color`, tmpDir);
+    const commentsRun = runCli(["check", comments, "--no-color"], tmpDir);
     expect(commentsRun.status).toBe(0);
     expect(commentsRun.stdout).toContain("No validation issues found");
     expect(commentsRun.stdout).not.toContain("ignored-sentinel");
@@ -703,8 +705,8 @@ describe("CLI", () => {
   it("check --json reports the same duplicate and quoting key and line as text", () => {
     const file = join(tmpDir, ".env");
     writeFileSync(file, 'API_KEY=json-alpha-sentinel\nSECRET="json-unclosed-sentinel\nAPI_KEY=json-beta-sentinel\n');
-    const text = runCli(`check ${file} --no-color`, tmpDir);
-    const json = runCli(`check ${file} --json`, tmpDir);
+    const text = runCli(["check", file, "--no-color"], tmpDir);
+    const json = runCli(["check", file, "--json"], tmpDir);
     expect(text.status).toBe(1);
     expect(json.status).toBe(1);
     expect(text.stdout).toContain("line 2:");
