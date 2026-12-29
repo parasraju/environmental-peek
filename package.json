@@ -23,6 +23,8 @@
     "build": "tsup",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:packed": "node scripts/verify-packed.mjs",
+    "verify:ci": "npm run typecheck && npm run lint && npm run build && npm run test:run && npm run test:packed",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

@@ -1,4 +1,5 @@
-import { watch, existsSync, readFileSync } from "node:fs";
+import { watch, existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { parseEnv } from "./parser.js";
 import { formatTable } from "./formatter.js";
@@ -95,12 +96,32 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
 
   let watcher: FSWatcher | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
+  let startupCheckPending = true;
+  let lastRenderedSnapshot: string | undefined;
+  let startupReplaySnapshot: string | undefined;
   let lastReload: Date | undefined;
   let stopped = false;
 
-  function runDisplay(): void {
+  // Suppress only a duplicate of a startup reconciliation, not normal writes.
+  // Compare metadata and a digest rather than retaining plaintext .env contents.
+  function shouldRender(snapshot: string, startup: boolean): boolean {
+    if (startup) {
+      if (lastRenderedSnapshot === snapshot) return false;
+      startupReplaySnapshot = snapshot;
+    } else {
+      const replay = startupReplaySnapshot;
+      startupReplaySnapshot = undefined;
+      if (replay === snapshot) return false;
+    }
+    if (startupCheckPending) lastRenderedSnapshot = snapshot;
+    return true;
+  }
+
+  function runDisplay(startup = false): void {
     try {
       if (!existsSync(filePath)) {
+        if (!shouldRender("missing", startup)) return;
         // File was deleted while watching — show a notice
         if (clear) process.stdout.write("\x1b[2J\x1b[H");
         process.stdout.write(renderWatchHeader(filePath, useColor, lastReload) + "\n\n");
@@ -109,6 +130,19 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
       }
 
       const content = readFileSync(filePath, "utf-8");
+      if (startupCheckPending || startupReplaySnapshot !== undefined) {
+        let metadata = "unknown";
+        try {
+          const stat = statSync(filePath, { bigint: true });
+          metadata = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+        } catch {
+          // The file may have changed or disappeared after a successful read.
+          // Metadata is supplementary; still render the content we read.
+        }
+        const digest = createHash("sha256").update(content).digest("hex");
+        const snapshot = `content:${metadata}:${digest}`;
+        if (!shouldRender(snapshot, startup)) return;
+      }
       lastReload = new Date();
 
       if (clear) process.stdout.write("\x1b[2J\x1b[H");
@@ -117,6 +151,7 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
       process.stdout.write(output + "\n");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (!shouldRender(`error:${msg}`, startup)) return;
       if (clear) process.stdout.write("\x1b[2J\x1b[H");
       process.stdout.write(renderWatchHeader(filePath, useColor, lastReload) + "\n\n");
       process.stdout.write(colorize(`  Error reading ${filePath}: ${msg}`, "red", useColor) + "\n");
@@ -144,6 +179,16 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
       watcher.on("error", (err) => {
         process.stderr.write(`Watcher error: ${err.message}\n`);
       });
+
+      // macOS can miss a write immediately after fs.watch returns (Node #52601).
+      // Reconcile once at the debounce boundary; don't interrupt a real pending
+      // notification or start a permanent polling loop for this startup race.
+      startupTimer = setTimeout(() => {
+        startupTimer = null;
+        if (!stopped && debounceTimer === null) runDisplay(true);
+        startupCheckPending = false;
+        lastRenderedSnapshot = undefined;
+      }, interval);
     } else {
       // File doesn't exist yet — print notice, but we still try to show it
       process.stdout.write(colorize(`  Waiting for ${filePath} to be created...`, "dim", useColor) + "\n");
@@ -167,6 +212,13 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
+    if (startupTimer !== null) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
+    startupCheckPending = false;
+    lastRenderedSnapshot = undefined;
+    startupReplaySnapshot = undefined;
     if (watcher !== null) {
       watcher.close();
       watcher = null;

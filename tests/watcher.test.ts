@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { watchEnv, renderWatchHeader, renderWatchOutput } from "../src/watcher.js";
+import { watchEnv, renderWatchHeader, renderWatchOutput, type WatchHandle } from "../src/watcher.js";
 
 describe("watcher", () => {
   let tempDir: string;
@@ -165,8 +165,9 @@ describe("watcher", () => {
         return true;
       }) as typeof process.stdout.write;
 
+      let handle: WatchHandle | undefined;
       try {
-        const handle = watchEnv({ file: envFile, interval: 50, clear: false, noColor: true });
+        handle = watchEnv({ file: envFile, interval: 50, clear: false, noColor: true });
 
         // Initial render should have occurred
         const initialOutput = writes.join("");
@@ -176,15 +177,12 @@ describe("watcher", () => {
         writes.length = 0;
         writeFileSync(envFile, "PORT=4000\nNODE_ENV=test\n");
 
-        // Wait for debounce + processing
-        await new Promise((resolve) => setTimeout(resolve, 250));
-
-        const afterChange = writes.join("");
-        expect(afterChange).toContain("4000");
-        expect(afterChange).toContain("NODE_ENV");
-
-        handle.stop();
+        // Native fs.watch delivery and the debounce timer are asynchronous.
+        // Wait for the actual new render, keeping a hard deadline for lost events.
+        await expect.poll(() => writes.join(""), { timeout: 4_000, interval: 25 }).toContain("4000");
+        expect(writes.join("")).toContain("NODE_ENV");
       } finally {
+        handle?.stop();
         process.stdout.write = originalWrite;
         process.chdir(origCwd);
       }
