@@ -15,6 +15,14 @@ function makeEntry(key: string, value: string, sensitive = false, line = 1): Env
 }
 
 describe("diffEnvs", () => {
+  it("does not report a value change when only the quoted inline comment changes", () => {
+    const before = 'APP_NAME="Dasis" # display name';
+    const after = 'APP_NAME="Dasis" # UI calls this "Dasis Desktop"';
+    const diff = diffEnvs(before, after);
+    expect(diff.hasDifferences).toBe(false);
+    expect(diff.summary.identical).toBe(1);
+  });
+
   it("detects missing variables when target lacks keys present in base", () => {
     const base = [
       makeEntry("PORT", "3000"),

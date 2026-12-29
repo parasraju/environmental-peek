@@ -53,6 +53,28 @@ describe("parseEnv", () => {
     expect(entries[0].value).toBe("3000");
   });
 
+  it.each([
+    ['APP_NAME="Dasis" # UI calls this "Dasis Desktop"', "Dasis"],
+    ["APP_NAME='Dasis' # UI calls this 'Dasis Desktop'", "Dasis"],
+    [String.raw`APP_NAME="Dasis \"Desktop\"" # label "app"`, 'Dasis "Desktop"'],
+    ['APP_NAME="first\nsecond" # title "example"\nPORT=3000', "first\nsecond"],
+  ])("ignores comment quotes after the closing value quote: %s", (input, expected) => {
+    const { entries, warnings } = parseEnv(input);
+    expect(warnings).toEqual([]);
+    expect(entries[0].value).toBe(expected);
+  });
+
+  it("preserves the legacy literal backslash and apostrophe in a single quoted value", () => {
+    const { entries, warnings } = parseEnv(String.raw`K='it\'s fine'`);
+    expect(warnings).toEqual([]);
+    expect(entries[0].value).toBe(String.raw`it\'s fine`);
+  });
+
+  it("keeps literal trailing backslashes before single quote closing delimiters", () => {
+    const { entries } = parseEnv(String.raw`K='C:\' # location 'folder'`);
+    expect(entries[0].value).toBe("C:\\");
+  });
+
   it("preserves # inside quoted values", () => {
     const { entries } = parseEnv('KEY="hello # world"');
     expect(entries[0].value).toBe("hello # world");

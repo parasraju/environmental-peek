@@ -39,6 +39,16 @@ describe("validator", () => {
     expect(strictResult.errors).toHaveLength(2);
   });
 
+  it("still reports malformed trailing characters after a closing quote", () => {
+    const { entries } = parseEnv("STATUS='one' extra 'two'");
+    expect(validateEnv(entries).errors.map((error) => error.rule)).toEqual(["trailing-after-quote"]);
+  });
+
+  it("does not report trailing characters for comments containing quotes", () => {
+    const { entries } = parseEnv("STATUS='one' # label 'two'");
+    expect(validateEnv(entries).valid).toBe(true);
+  });
+
   it("formats validation output cleanly", () => {
     const { entries } = parseEnv("PORT=notaport");
     const result = validateEnv(entries);
