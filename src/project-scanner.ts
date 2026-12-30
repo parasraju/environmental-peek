@@ -1,5 +1,6 @@
-import { readdirSync, statSync, readFileSync, existsSync } from "node:fs";
-import { resolve, relative, join } from "node:path";
+import { readdirSync, statSync, readFileSync } from "node:fs";
+import { resolve, relative, join, sep } from "node:path";
+import ignore, { type Ignore } from "ignore";
 import { parseEnv } from "./parser.js";
 import { maskValue } from "./masker.js";
 import type { EnvEntry } from "./types.js";
@@ -88,39 +89,16 @@ function isHiddenDir(name: string): boolean {
   return name.startsWith(".") && name !== "." && name !== "..";
 }
 
-function loadGitignorePatterns(dir: string): string[] | null {
-  const gitignorePath = join(dir, ".gitignore");
-  if (!existsSync(gitignorePath)) return null;
-  try {
-    const content = readFileSync(gitignorePath, "utf-8");
-    const patterns: string[] = [];
-    for (const line of content.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (trimmed === "" || trimmed.startsWith("#")) continue;
-      patterns.push(trimmed);
-    }
-    return patterns;
-  } catch {
-    return null;
-  }
+interface IgnoreScope {
+  directory: string;
+  matcher: Ignore;
 }
 
-function matchesGitignore(name: string, patterns: string[]): boolean {
-  for (const pattern of patterns) {
-    // Simple matching: if pattern matches the directory/file name
-    if (pattern.endsWith("/")) {
-      // Directory-only pattern
-      const dirName = pattern.slice(0, -1);
-      if (name === dirName) return true;
-    } else {
-      if (name === pattern) return true;
-      // Simple wildcard: "dist*" matches "dist", "dist-build", etc.
-      if (pattern.includes("*")) {
-        const prefix = pattern.slice(0, pattern.indexOf("*"));
-        const suffix = pattern.slice(pattern.indexOf("*") + 1);
-        if (name.startsWith(prefix) && name.endsWith(suffix)) return true;
-      }
-    }
+function isIgnored(path: string, directory: boolean, scopes: IgnoreScope[]): boolean {
+  for (const scope of scopes) {
+    const name = relative(scope.directory, path).split(sep).join("/");
+    const result = scope.matcher.test(directory ? name + "/" : name);
+    if (result.ignored || result.unignored) return result.ignored;
   }
   return false;
 }
@@ -141,7 +119,7 @@ export function scanProject(
   };
 
   const files: EnvFileEntry[] = [];
-  collectFiles(root, root, opts, 0, files);
+  collectFiles(root, root, opts, 0, files, []);
 
   // Build summary
   const allKeys = new Set<string>();
@@ -208,6 +186,7 @@ function collectFiles(
   opts: Required<ScanProjectOptions>,
   depth: number,
   files: EnvFileEntry[],
+  inheritedScopes: IgnoreScope[],
 ): void {
   if (depth > opts.maxDepth) return;
 
@@ -218,10 +197,14 @@ function collectFiles(
     return;
   }
 
-  // Load .gitignore patterns if at root and gitignore support is on
-  let gitignorePatterns: string[] | null = null;
-  if (opts.gitignore && dir === root) {
-    gitignorePatterns = loadGitignorePatterns(dir);
+  let scopes = inheritedScopes;
+  if (opts.gitignore && entries.some(entry => entry.name === ".gitignore" && entry.isFile())) {
+    try {
+      const rules = readFileSync(join(dir, ".gitignore"), "utf-8");
+      scopes = [{ directory: dir, matcher: ignore({ ignorecase: false }).add(rules) }, ...inheritedScopes];
+    } catch {
+      // Keep inherited rules when a local ignore file cannot be read.
+    }
   }
 
   for (const entry of entries) {
@@ -234,14 +217,14 @@ function collectFiles(
       if (entry.isDirectory() && SKIP_DIRS.has(name)) continue;
     }
 
-    // Apply .gitignore patterns at root level
-    if (gitignorePatterns && dir === root && matchesGitignore(name, gitignorePatterns)) {
+    const fullPath = join(dir, name);
+    if (isIgnored(fullPath, entry.isDirectory(), scopes)) {
       continue;
     }
 
     if (entry.isDirectory()) {
       if (opts.recursive) {
-        collectFiles(join(dir, name), root, opts, depth + 1, files);
+        collectFiles(fullPath, root, opts, depth + 1, files, scopes);
       }
       continue;
     }
@@ -249,7 +232,6 @@ function collectFiles(
     if (!entry.isFile()) continue;
 
     if (matchesPattern(name, opts.patterns)) {
-      const fullPath = join(dir, name);
       const relPath = relative(root, fullPath) || name;
 
       try {

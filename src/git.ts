@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execSync, execFileSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, relative, basename } from "node:path";
 import { parseEnv } from "./parser.js";
@@ -266,10 +266,15 @@ export function preCommitCheck(dir?: string): PreCommitResult {
   }
 
   // 1. Check for .env files being committed (only .env.example should be tracked)
-  const stagedFilesRaw = safeExecSync("git diff --cached --name-only", dir);
-  const stagedFiles = stagedFilesRaw
-    ? stagedFilesRaw.split("\n").map((l) => l.trim()).filter((l) => l.length > 0)
-    : [];
+  let stagedFiles: string[];
+  try {
+    const paths = execFileSync("git", ["diff", "--cached", "--name-only", "--no-relative", "--diff-filter=d", "-z"], {
+      cwd: dir, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"],
+    });
+    stagedFiles = paths.split("\0").filter(Boolean);
+  } catch {
+    return { passed: false, checks: [{ name: "staged-files", passed: false, issues: ["Could not list staged files"] }] };
+  }
 
   const envFileIssues: string[] = [];
   const envExampleStaged: string[] = [];
@@ -291,13 +296,15 @@ export function preCommitCheck(dir?: string): PreCommitResult {
   });
 
   // 2. Check .env.example for actual secret values
-  const secretIssuesues: string[] = [];
+  const secretIssues: string[] = [];
   for (const file of envExampleStaged) {
-    const absPath = resolve(dir || process.cwd(), file);
-    let content: string | undefined;
+    let content: string;
     try {
-      content = readFileSync(absPath, "utf-8");
+      content = execFileSync("git", ["cat-file", "blob", `:${file}`], {
+        cwd: dir, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"],
+      });
     } catch {
+      secretIssues.push(`Could not read staged example: ${file}`);
       continue;
     }
 
@@ -306,7 +313,7 @@ export function preCommitCheck(dir?: string): PreCommitResult {
       if (entry.empty) continue;
       const detection = detectSecretByValue(entry.value);
       if (detection.isSecret) {
-        secretIssuesues.push(
+        secretIssues.push(
           `${file}: ${entry.key} contains a potential secret (${detection.reason || "secret pattern detected"})`
         );
       }
@@ -315,8 +322,8 @@ export function preCommitCheck(dir?: string): PreCommitResult {
 
   checks.push({
     name: "no-secrets-in-example",
-    passed: secretIssuesues.length === 0,
-    issues: secretIssuesues,
+    passed: secretIssues.length === 0,
+    issues: secretIssues,
   });
 
   // 3. Check if .env is in .gitignore

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { watchEnv, renderWatchHeader, renderWatchOutput, type WatchHandle } from "../src/watcher.js";
@@ -229,6 +229,33 @@ describe("watcher", () => {
       } finally {
         process.stdout.write = originalWrite;
         process.chdir(origCwd);
+      }
+    });
+
+    it("follows creation, atomic replacement, and later edits", async () => {
+      const target = join(tempDir, ".env");
+      const writes: string[] = [];
+      const originalWrite = process.stdout.write;
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        writes.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      let handle: WatchHandle | undefined;
+      try {
+        handle = watchEnv({ file: target, interval: 20, clear: false, noColor: true });
+        expect(writes.join("")).toContain("File not found");
+        const output = () => expect.poll(() => writes.join(""), { timeout: 4000 });
+        writeFileSync(target, "PORT=3100");
+        await output().toContain("3100");
+        const replacement = join(tempDir, "replacement");
+        writeFileSync(replacement, "PORT=3200");
+        renameSync(replacement, target);
+        await output().toContain("3200");
+        writeFileSync(target, "PORT=3300");
+        await output().toContain("3300");
+      } finally {
+        handle?.stop();
+        process.stdout.write = originalWrite;
       }
     });
 

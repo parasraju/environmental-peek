@@ -76,5 +76,8 @@
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^3.1.0"
+  },
+  "dependencies": {
+    "ignore": "^7.0.18"
   }
 }

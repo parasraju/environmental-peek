@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   isGitRepo,
@@ -105,6 +109,32 @@ describe("getEnvHistory", () => {
 });
 
 describe("preCommitCheck", () => {
+  it("checks indexed examples and permits staged env file deletions", () => {
+    const dir = mkdtempSync(join(tmpdir(), "envpeek-index-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+    const file = "sample config.env.example";
+    const write = (value: string) => writeFileSync(join(dir, file), "TOKEN=" + value);
+    try {
+      git("init");
+      writeFileSync(join(dir, ".gitignore"), ".env\n");
+      writeFileSync(join(dir, ".env"), "PORT=3000");
+      git("add", "-f", ".env", ".gitignore");
+      git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-m", "fixture");
+      git("rm", ".env");
+
+      write("ghp_synthetic_fixture");
+      git("add", file);
+      write("placeholder");
+      const result = preCommitCheck(dir);
+      expect(result.checks.find(c => c.name === "no-secrets-in-example")?.passed).toBe(false);
+      git("add", file);
+      write("ghp_synthetic_fixture");
+      expect(preCommitCheck(dir).passed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("returns a structured result with expected checks", () => {
     const result = preCommitCheck();
     expect(result).toHaveProperty("passed");

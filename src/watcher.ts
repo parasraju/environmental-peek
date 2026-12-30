@@ -1,6 +1,6 @@
 import { watch, existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { resolve, basename, dirname } from "node:path";
 import { parseEnv } from "./parser.js";
 import { formatTable } from "./formatter.js";
 import { validateEnv, formatValidation } from "./validator.js";
@@ -163,36 +163,32 @@ export function watchEnv(options?: WatchOptions): WatchHandle {
 
   // Watch for changes
   try {
-    if (existsSync(filePath)) {
-      watcher = watch(filePath, (_eventType) => {
-        if (stopped) return;
-        // Debounce: clear any pending timer, start a new one
-        if (debounceTimer !== null) {
-          clearTimeout(debounceTimer);
-        }
-        debounceTimer = setTimeout(() => {
-          debounceTimer = null;
-          runDisplay();
-        }, interval);
-      });
-
-      watcher.on("error", (err) => {
-        process.stderr.write(`Watcher error: ${err.message}\n`);
-      });
-
-      // macOS can miss a write immediately after fs.watch returns (Node #52601).
-      // Reconcile once at the debounce boundary; don't interrupt a real pending
-      // notification or start a permanent polling loop for this startup race.
-      startupTimer = setTimeout(() => {
-        startupTimer = null;
-        if (!stopped && debounceTimer === null) runDisplay(true);
-        startupCheckPending = false;
-        lastRenderedSnapshot = undefined;
+    const targetName = basename(filePath);
+    watcher = watch(dirname(filePath), (_eventType, filename) => {
+      if (stopped || (filename != null && filename !== targetName)) return;
+      // Debounce: clear any pending timer, start a new one
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+      }
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        runDisplay();
       }, interval);
-    } else {
-      // File doesn't exist yet — print notice, but we still try to show it
-      process.stdout.write(colorize(`  Waiting for ${filePath} to be created...`, "dim", useColor) + "\n");
-    }
+    });
+
+    watcher.on("error", (err) => {
+      process.stderr.write(`Watcher error: ${err.message}\n`);
+    });
+
+    // macOS can miss a write immediately after fs.watch returns (Node #52601).
+    // Reconcile once at the debounce boundary; don't interrupt a real pending
+    // notification or start a permanent polling loop for this startup race.
+    startupTimer = setTimeout(() => {
+      startupTimer = null;
+      if (!stopped && debounceTimer === null) runDisplay(true);
+      startupCheckPending = false;
+      lastRenderedSnapshot = undefined;
+    }, interval);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     process.stderr.write(`Failed to start watcher: ${msg}\n`);

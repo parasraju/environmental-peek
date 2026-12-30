@@ -58,6 +58,22 @@ describe("project-scanner", () => {
     expect(paths.some((p) => p.includes("app/.env") || p.includes("app\\.env"))).toBe(true);
   });
 
+  it("inherits ignore rules and scopes overrides to their own subtree", () => {
+    const api = join(tempDir, "api");
+    const web = join(tempDir, "web");
+    mkdirSync(api);
+    mkdirSync(web);
+    writeFileSync(join(tempDir, ".gitignore"), ".env.*\n/api/.env\n");
+    writeFileSync(join(api, ".gitignore"), "!.env.example\n");
+    for (const dir of [api, web]) {
+      for (const file of [".env", ".env.local", ".env.example"]) {
+        writeFileSync(join(dir, file), "PORT=3000");
+      }
+    }
+    expect(scanProject(tempDir).files.map(f => f.filePath).sort()).toEqual(["api/.env.example", "web/.env"]);
+    expect(scanProject(tempDir, { gitignore: false }).files).toHaveLength(6);
+  });
+
   it("skips node_modules and .git directories", () => {
     writeFileSync(join(tempDir, ".env"), "A=1");
     const nm = join(tempDir, "node_modules", "pkg");
