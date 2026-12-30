@@ -71,13 +71,11 @@
     "@typescript-eslint/eslint-plugin": "^8.70.0",
     "@typescript-eslint/parser": "^8.70.0",
     "eslint": "^9.0.0",
+    "ignore": "^7.0.18",
     "prettier": "^3.4.0",
     "tsup": "^8.3.5",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^3.1.0"
-  },
-  "dependencies": {
-    "ignore": "^7.0.18"
   }
 }

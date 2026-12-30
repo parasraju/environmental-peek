@@ -13,6 +13,7 @@ export default defineConfig({
   sourcemap: false,
   minify: false,
   target: "node18",
+  noExternal: ["ignore"],
   banner: {
     js: "#!/usr/bin/env node",
   },
